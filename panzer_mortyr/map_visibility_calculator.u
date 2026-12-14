@@ -7,7 +7,7 @@ namespace PM
 fn MapVisibilityCalculator::constructor( ust::shared_ptr_mt_final</RoomClustersBSPTree/> mut room_clusters_bsp_tree )
 	(
 		room_clusters_bsp_tree_= move(room_clusters_bsp_tree),
-		leaf_bounds_( room_clusters_bsp_tree_.deref().leaf_nodes.size() ),
+		leaf_bounds_( room_clusters_bsp_tree_.deref().leaf_nodes.size(), LeafProjectedBounds{ .visited= false } ),
 		portals_projected_( room_clusters_bsp_tree_.deref().portals.size() ),
 		visible_room_cluster_flags_( room_clusters_bsp_tree_.deref().num_clusters, false ),
 		visible_leafs_bbox_= MakeInvalidBBox(),
@@ -40,7 +40,7 @@ fn MapVisibilityCalculator::CalculateVisibility(
 	// Find the tree leaf where camera is located.
 	var size_type camera_leaf_index= GetLeafIndexForPoint( room_clusters_bsp_tree_.deref(), camera_position );
 
-	leaf_bounds_[ camera_leaf_index ]= view_bounds;
+	leaf_bounds_[ camera_leaf_index ].bounds= view_bounds;
 
 	// Launch recursive BSP tree traversal.
 	CalculateLeafsAndPortalsVisibility_r( camera_position, view_matrix, RoomClustersBSPTree::c_root_node_index );
@@ -108,7 +108,8 @@ fn MapVisibilityCalculator::ResetVisibility( mut this )
 {
 	foreach( &mut c : leaf_bounds_ )
 	{
-		c.reset();
+		c.bounds.reset();
+		c.visited= false;
 	}
 
 	foreach( &mut p : portals_projected_ )
@@ -128,7 +129,7 @@ fn MapVisibilityCalculator::FinalizeVisibilityCalculation( mut this )
 {
 	foreach( pair : room_clusters_bsp_tree_.deref().leaf_nodes.iter().zip( leaf_bounds_.iter() ) )
 	{
-		if( !pair.second.empty() )
+		if( !pair.second.bounds.empty() )
 		{
 			var RoomClustersBSPTree::LeafNode& leaf_node= pair.first;
 
@@ -153,7 +154,7 @@ fn MapVisibilityCalculator::MarkLeafsContainingBBoxAsVisible_r(
 
 		if( room_clusters_bsp_tree_.deref().leaf_nodes[ leaf_index ].bbox.InstersectsOrTouches( bbox ) )
 		{
-			leaf_bounds_[ leaf_index ]= visible_screen_bounds;
+			leaf_bounds_[ leaf_index ].bounds= visible_screen_bounds;
 		}
 	}
 	else
@@ -210,8 +211,7 @@ fn MapVisibilityCalculator::CalculateLeafsAndPortalsVisibility_r(
 				size_type( leaf_node.first_leaf_portal ),
 				size_type( leaf_node.first_leaf_portal ) + size_type( leaf_node.num_leaf_portals ) );
 
-		var MapVisibilityCalculator::LeafProjectedBounds &mut this_leaf_bounds_opt=
-			leaf_bounds_[ size_type( leaf_node_index ) ];
+		var LeafProjectedBounds &mut this_leaf_bounds= leaf_bounds_[ size_type( leaf_node_index ) ];
 
 		// Visit all portals of this leaf.
 		// If at least one portal is visible, assume this leaf to be visible.
@@ -220,18 +220,18 @@ fn MapVisibilityCalculator::CalculateLeafsAndPortalsVisibility_r(
 		{
 			if_var( &b : portals_projected_[ size_type( portal_index ) ] )
 			{
-				if( this_leaf_bounds_opt.empty() )
+				if( this_leaf_bounds.bounds.empty() )
 				{
-					this_leaf_bounds_opt= b;
+					this_leaf_bounds.bounds= b;
 				}
 				else
 				{
-					this_leaf_bounds_opt.try_deref().ExtendWithOther( b );
+					this_leaf_bounds.bounds.try_deref().ExtendWithOther( b );
 				}
 			}
 		}
 
-		if_var( &this_leaf_bounds : this_leaf_bounds_opt )
+		if_var( &this_leaf_bounds : this_leaf_bounds.bounds )
 		{
 			// Iterate over all out portals of the leaf.
 			// If it's an optput portal (with no bounds set yet) -
@@ -291,7 +291,7 @@ fn MapVisibilityCalculator::IsBoxVisible_r( this, [ Vec3f, 8 ]& box_vertices, Ro
 
 		var size_type leaf_node_index= size_type( node_index ) - size_type( RoomClustersBSPTree::c_first_leaf_node );
 
-		if( leaf_bounds_[leaf_node_index].empty() )
+		if( leaf_bounds_[leaf_node_index].bounds.empty() )
 		{
 			// If this leaf isn't visible, given box isn't visible too (at least its part lying within this leaf).
 			return false;
