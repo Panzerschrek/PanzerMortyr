@@ -8,7 +8,6 @@ fn MapVisibilityCalculator::constructor( ust::shared_ptr_mt_final</RoomClustersB
 	(
 		room_clusters_bsp_tree_= move(room_clusters_bsp_tree),
 		leaf_bounds_( room_clusters_bsp_tree_.deref().leaf_nodes.size() ),
-		portals_projected_( room_clusters_bsp_tree_.deref().portals.size() ),
 		visible_room_cluster_flags_( room_clusters_bsp_tree_.deref().num_clusters, false ),
 		visible_leafs_bbox_= MakeInvalidBBox(),
 	)
@@ -18,12 +17,6 @@ fn MapVisibilityCalculator::GetLeafProjectedBounds( this )
 	: ust::array_view_imut</ LeafProjectedBounds /> @( ust::reference_notation::return_inner_references::param0 )
 {
 	return leaf_bounds_;
-}
-
-fn MapVisibilityCalculator::GetPortalsProjected( this )
-	: ust::array_view_imut</ PortalProjected /> @( ust::reference_notation::return_inner_references::param0 )
-{
-	return portals_projected_;
 }
 
 fn MapVisibilityCalculator::GetVisibleRoomClusterFlags( this )
@@ -112,14 +105,9 @@ fn MapVisibilityCalculator::IsBoxVisible( this, [ Vec3f, 8 ]& box_vertices ) : b
 
 fn MapVisibilityCalculator::ResetVisibility( mut this )
 {
-	foreach( &mut c : leaf_bounds_ )
+	foreach( &mut b : leaf_bounds_ )
 	{
-		c.reset();
-	}
-
-	foreach( &mut p : portals_projected_ )
-	{
-		p.reset();
+		b.reset();
 	}
 
 	foreach( &mut b : visible_room_cluster_flags_ )
@@ -216,54 +204,60 @@ fn MapVisibilityCalculator::CalculateLeafsAndPortalsVisibility_r(
 				size_type( leaf_node.first_leaf_portal ),
 				size_type( leaf_node.first_leaf_portal ) + size_type( leaf_node.num_leaf_portals ) );
 
-		var MapVisibilityCalculator::LeafProjectedBounds &mut this_leaf_bounds_opt=
-			leaf_bounds_[ size_type( leaf_node_index ) ];
+		// Visit all leafs to which this leaf is connected via portals.
+		// If a leaf has been visited and is visible (and thus has non-empty bounds),
+		// intersect its view bounds with portal view bounds and add to bounds of this leaf.
 
-		// Visit all portals of this leaf.
-		// If at least one portal is visible, assume this leaf to be visible.
-		// Build clipping bounds as intersection of all portal clipping bounds.
-		foreach( &portal_index : leaf_portals_range )
+		var ust::optional</ClippingPolygon/> mut this_leaf_bounds_opt;
+
+		foreach( portal_index : leaf_portals_range )
 		{
-			if_var( &b : portals_projected_[ size_type( portal_index ) ] )
+			var RoomClustersBSPTree::Portal& portal= room_clusters_bsp_tree.portals[ size_type( portal_index ) ];
+
+			// A tricky way to get other leaf index without using branching.
+			// We know, that this node index is present in "leaf_nodes" pair.
+			// So, XORing this node index with it will produce zero and only other leaf node index will remain.
+			var size_type other_leaf_index=
+				size_type( portal.leaf_nodes[0] ) ^ size_type( portal.leaf_nodes[1] ) ^ leaf_node_index;
+
+			if_var( &other_leaf_bounds : leaf_bounds_[ size_type( other_leaf_index ) ] )
 			{
-				if( this_leaf_bounds_opt.empty() )
+				// Only input leafs (visited prior to this) may have non-empty bounds.
+
+				if_var( portal_projected : ProjectBBox( portal.bbox, camera_position, view_matrix ) )
 				{
-					this_leaf_bounds_opt= b;
-				}
-				else
-				{
-					this_leaf_bounds_opt.try_deref().ExtendWithOther( b );
+					var ClippingPolygon other_leaf_and_portal_intersection_bounds=
+						portal_projected.CalculateIntersection( other_leaf_bounds );
+
+					if( other_leaf_and_portal_intersection_bounds.IsValidAndNonEmpty() )
+					{
+						if( this_leaf_bounds_opt.empty() )
+						{
+							this_leaf_bounds_opt= other_leaf_and_portal_intersection_bounds;
+						}
+						else
+						{
+							this_leaf_bounds_opt.try_deref().ExtendWithOther(
+								other_leaf_and_portal_intersection_bounds );
+						}
+					}
 				}
 			}
 		}
 
 		if_var( &this_leaf_bounds : this_leaf_bounds_opt )
 		{
-			// Iterate over all out portals of the leaf.
-			// If it's an optput portal (with no bounds set yet) -
-			// calculate its bounds as intersection of its own bounds and input leaf bounds.
-			foreach( &portal_index : leaf_portals_range )
+			var LeafProjectedBounds &mut dst_bounds= leaf_bounds_[ size_type( leaf_node_index ) ];
+
+			// This check is really needed only for the leaf where camera or mirror is located.
+			// We don't want to overwrite non-empty bounds set initially.
+			if( dst_bounds.empty() )
 			{
-				var MapVisibilityCalculator::PortalProjected &mut out_portal_bounds=
-					portals_projected_[ size_type( portal_index ) ];
-
-				if( out_portal_bounds.empty() )
-				{
-					var MapVisibilityCalculator::PortalProjected mut portal_projected_opt=
-						ProjectBBox(
-							room_clusters_bsp_tree.portals[ size_type( portal_index ) ].bbox,
-							camera_position,
-							view_matrix );
-
-					if_var( &mut portal_projected : portal_projected_opt )
-					{
-						var ClippingPolygon intersection= portal_projected.CalculateIntersection( this_leaf_bounds );
-						if( intersection.IsValidAndNonEmpty() )
-						{
-							out_portal_bounds= intersection;
-						}
-					}
-				}
+				dst_bounds= this_leaf_bounds_opt;
+			}
+			else
+			{
+				dst_bounds.try_deref().ExtendWithOther( this_leaf_bounds );
 			}
 		}
 	}
