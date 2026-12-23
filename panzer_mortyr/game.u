@@ -1,6 +1,7 @@
 import "/scoped_array.iu"
 import "/sort.iu"
 import "/stringification.iu"
+import "/stdout_ext.iu"
 import "debug_visualization.iu"
 import "game.iu"
 import "game_constants.iu"
@@ -972,6 +973,59 @@ fn Game::LoadBasicMapData( mut this, u32 map_index )
 			.zvox_data= move(zvox_data),
 			.zpoz_data= move(zpoz_data),
 		};
+
+	ust::stdout_print_line( "CHECKING FOR DEFECT QUADS." );
+
+	auto clusters= zvox_data_nullable.try_deref().clusters;
+	auto quads= zmap_data_nullable.try_deref().quads;
+
+	auto bbox= GetPlayerColliderBBox( entities_description_ptr.deref(), 0.0f );
+
+	var size_type mut num_defect_quads= 0s, mut num_normal_quads= 0s;
+
+	for( auto mut c= 0s; c < clusters.size(); ++c )
+	{
+		var ZvoxCluster& cluster= clusters[c ];
+
+		auto& center= cluster.c.center;
+
+		for( auto mut q= cluster.c.first_quad_index; q < cluster.c.first_quad_index + u32( cluster.num_quads ); ++q )
+		{
+			auto& in_vertices= quads[ size_type(q) ].vertices;
+
+			var [ Vec3f, 4 ] vertices
+			[
+				Vec3f( f32( center[0] + i32( in_vertices[0][0] ) ), f32( center[1] + i32( in_vertices[0][1] ) ), f32( center[2] + i32( in_vertices[0][2] ) ) ),
+				Vec3f( f32( center[0] + i32( in_vertices[1][0] ) ), f32( center[1] + i32( in_vertices[1][1] ) ), f32( center[2] + i32( in_vertices[1][2] ) ) ),
+				Vec3f( f32( center[0] + i32( in_vertices[2][0] ) ), f32( center[1] + i32( in_vertices[2][1] ) ), f32( center[2] + i32( in_vertices[2][2] ) ) ),
+				Vec3f( f32( center[0] + i32( in_vertices[3][0] ) ), f32( center[1] + i32( in_vertices[3][1] ) ), f32( center[2] + i32( in_vertices[3][2] ) ) ),
+			];
+
+			var CompactPolyhedron mut polyhedron
+			{
+				.num_planes= 0u,
+				.primary_planes_mask= 0u,
+				.planes[ { .normal= Vec3f::MakeZero(), .distance= 0.0f } ... ],
+			};
+
+			CreateBBoxAndQuadMinkowskiSum( bbox, vertices, polyhedron );
+			if( polyhedron.num_planes < 4u )
+			{
+				ust::stdout_print_line( "DEFECT QUAD ", q, " for cluster ", c, "! Vertices: ", in_vertices );
+				++num_defect_quads;
+			}
+			else
+			{
+				++num_normal_quads;
+			}
+		}
+	}
+
+	ust::stdout_print_line(
+		"END CHECKING FOR DEFECT QUADS. Num normals is ",
+		num_normal_quads, " num defect ones is ",
+		num_defect_quads,
+		"." );
 }
 
 fn LoadGlobalData( CachingGameResourcesLoaderPtr& caching_game_resources_loader_ptr ) : GameGlobalData
